@@ -10,6 +10,13 @@ const DATA_KEY = "battSim.data.v1";
 const DEFAULT_SETTINGS = {
   tarifJour: 0.2516,
   tarifNuit: 0.2068,
+  tarifMode: "tempo", // "tempo" (prix selon la couleur du jour) ou "hphc" (heures pleines / creuses)
+  tempoBleuHP: 0.1654,
+  tempoBleuHC: 0.1356,
+  tempoBlancHP: 0.1921,
+  tempoBlancHC: 0.1536,
+  tempoRougeHP: 0.7295,
+  tempoRougeHC: 0.1615,
   hcStart: 22,
   hcEnd: 6,
   prixPanneaux: 1200,
@@ -60,6 +67,13 @@ let settings = loadSettings();
 function fillSettingsForm() {
   document.getElementById("tarifJour").value = settings.tarifJour;
   document.getElementById("tarifNuit").value = settings.tarifNuit;
+  document.getElementById("tarifMode").value = settings.tarifMode;
+  document.getElementById("tempoBleuHP").value = settings.tempoBleuHP;
+  document.getElementById("tempoBleuHC").value = settings.tempoBleuHC;
+  document.getElementById("tempoBlancHP").value = settings.tempoBlancHP;
+  document.getElementById("tempoBlancHC").value = settings.tempoBlancHC;
+  document.getElementById("tempoRougeHP").value = settings.tempoRougeHP;
+  document.getElementById("tempoRougeHC").value = settings.tempoRougeHC;
   document.getElementById("hcStart").value = settings.hcStart;
   document.getElementById("hcEnd").value = settings.hcEnd;
   document.getElementById("prixPanneaux").value = settings.prixPanneaux;
@@ -94,6 +108,13 @@ function readSettingsForm() {
   return {
     tarifJour: parseFloat(document.getElementById("tarifJour").value) || 0,
     tarifNuit: parseFloat(document.getElementById("tarifNuit").value) || 0,
+    tarifMode: document.getElementById("tarifMode").value === "hphc" ? "hphc" : "tempo",
+    tempoBleuHP: parseFloat(document.getElementById("tempoBleuHP").value) || 0,
+    tempoBleuHC: parseFloat(document.getElementById("tempoBleuHC").value) || 0,
+    tempoBlancHP: parseFloat(document.getElementById("tempoBlancHP").value) || 0,
+    tempoBlancHC: parseFloat(document.getElementById("tempoBlancHC").value) || 0,
+    tempoRougeHP: parseFloat(document.getElementById("tempoRougeHP").value) || 0,
+    tempoRougeHC: parseFloat(document.getElementById("tempoRougeHC").value) || 0,
     hcStart: clampInt(document.getElementById("hcStart").value, 0, 23, 22),
     hcEnd: clampInt(document.getElementById("hcEnd").value, 0, 23, 6),
     prixPanneaux: parseFloat(document.getElementById("prixPanneaux").value) || 0,
@@ -130,6 +151,214 @@ function clampInt(val, min, max, fallback) {
   if (Number.isNaN(n)) return fallback;
   return Math.min(max, Math.max(min, n));
 }
+
+/* ============================================================
+   1b. TARIFICATION TEMPO — couleur du jour et prix du kWh
+   ============================================================ */
+
+// Couleurs : api-couleur-tempo.fr (calendrier RTE, accès libre, sans clé), mises en cache
+// dans localStorage. Une « saison » Tempo va du 1er septembre au 31 août ; le jour Tempo va
+// de 6h à 6h (les heures 0h–6h suivent la couleur de la veille). Heures creuses : 22h–6h
+// (réglage hcStart / hcEnd). Codes : 1 = bleu, 2 = blanc, 3 = rouge.
+const TEMPO_CACHE_KEY = "battSim.tempoColors.v1";
+const TEMPO_API = "https://www.api-couleur-tempo.fr/api/joursTempo?periode=";
+const TEMPO_NAMES = ["inconnue", "Bleu", "Blanc", "Rouge"];
+const TEMPO_DOT_COLORS = { 1: "#4f8ef7", 2: "#f2f5f8", 3: "#ef4444" };
+
+let tempoColors = loadTempoColors(); // "AAAA-MM-JJ" -> 1 | 2 | 3
+let tempoLastSuccess = 0;            // dernier chargement réussi (évite de re-solliciter l'API en boucle)
+let tempoFetchError = null;
+let tempoFetching = false;
+
+function loadTempoColors() {
+  try {
+    const raw = localStorage.getItem(TEMPO_CACHE_KEY);
+    return new Map(raw ? Object.entries(JSON.parse(raw)).map(([k, v]) => [k, Number(v)]) : []);
+  } catch (e) {
+    return new Map();
+  }
+}
+
+function saveTempoColors() {
+  try {
+    localStorage.setItem(TEMPO_CACHE_KEY, JSON.stringify(Object.fromEntries(tempoColors)));
+  } catch (e) {
+    // Cache impossible (quota) : les couleurs restent en mémoire pour cette session.
+  }
+}
+
+/** Saison Tempo d'une date, ex. 15/11/2026 -> "2026-2027". */
+function tempoSeasonOf(date) {
+  const y = date.getMonth() >= 8 ? date.getFullYear() : date.getFullYear() - 1;
+  return y + "-" + (y + 1);
+}
+
+/** Jour Tempo auquel appartient un instant : avant 6h, c'est encore le jour précédent. */
+function tempoDayKeyFor(tMs) {
+  const d = new Date(tMs);
+  if (d.getHours() < 6) d.setDate(d.getDate() - 1);
+  return dayKeyOf(d);
+}
+
+/** [prix heures pleines, prix heures creuses] (€/kWh) pour un code couleur. */
+function tempoPricesFor(code, cfg) {
+  if (code === 3) return [cfg.tempoRougeHP, cfg.tempoRougeHC];
+  if (code === 2) return [cfg.tempoBlancHP, cfg.tempoBlancHC];
+  return [cfg.tempoBleuHP, cfg.tempoBleuHC];
+}
+
+/**
+ * Prix du kWh (€) à un instant donné : formule Tempo (couleur du jour Tempo + heures
+ * pleines/creuses) ou formule heures pleines / creuses classique. Un jour sans couleur
+ * connue est compté en bleu (signalé dans l'interface).
+ */
+function unitPrice(tMs, hour, cfg) {
+  const night = isNightHour(hour, cfg.hcStart, cfg.hcEnd);
+  if (cfg.tarifMode !== "tempo") return night ? cfg.tarifNuit : cfg.tarifJour;
+  const code = tempoColors.get(tempoDayKeyFor(tMs)) || 1;
+  const [hp, hc] = tempoPricesFor(code, cfg);
+  return night ? hc : hp;
+}
+
+/** Jours Tempo concernés par l'historique importé. */
+function neededTempoKeys() {
+  const keys = new Set();
+  for (const p of masterData.values()) keys.add(tempoDayKeyFor(p.t));
+  return Array.from(keys).sort();
+}
+
+function tempoErrorMessage(err) {
+  const msg = (err && err.message) || String(err);
+  return err instanceof TypeError ? msg + " (réseau indisponible ou requête bloquée par le navigateur)" : msg;
+}
+
+/** Télécharge les couleurs d'une saison et les ajoute à tempoColors. Retourne le nombre de jours lus. */
+async function fetchTempoSeason(periode) {
+  const res = await fetch(TEMPO_API + encodeURIComponent(periode), { cache: "no-store" });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const data = await res.json();
+  if (!Array.isArray(data)) throw new Error("réponse inattendue de l'API");
+  let n = 0;
+  for (const it of data) {
+    const date = String(it.dateJour ?? it.date ?? "").slice(0, 10);
+    let code = Number(it.codeJour ?? it.code);
+    if (!(code >= 1 && code <= 3)) {
+      const lib = String(it.libCouleur ?? it.couleur ?? "").toLowerCase();
+      code = lib.startsWith("bleu") || lib.startsWith("blue") ? 1
+        : lib.startsWith("blanc") || lib.startsWith("white") ? 2
+        : lib.startsWith("rouge") || lib.startsWith("red") ? 3 : 0;
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date) && code >= 1 && code <= 3) {
+      tempoColors.set(date, code);
+      n++;
+    }
+  }
+  return n;
+}
+
+async function fetchTempoSeasons(periodes) {
+  try {
+    for (const p of periodes) await fetchTempoSeason(p);
+  } finally {
+    saveTempoColors(); // même en cas d'échec partiel, on garde ce qui a été reçu
+  }
+}
+
+/**
+ * S'assure que les couleurs des jours importés sont connues (formule Tempo uniquement).
+ * force = true : recharge toutes les saisons concernées (bouton « Actualiser »).
+ */
+async function ensureTempoColors(force) {
+  if (settings.tarifMode !== "tempo" || masterData.size === 0 || tempoFetching) {
+    updateTempoStatus();
+    return;
+  }
+  const keys = neededTempoKeys();
+  const missing = keys.filter((k) => !tempoColors.has(k));
+  if (!force && (missing.length === 0 || Date.now() - tempoLastSuccess < 600000)) {
+    updateTempoStatus();
+    return;
+  }
+  const seasons = new Set((force ? keys : missing).map((k) => tempoSeasonOf(new Date(k + "T12:00:00"))));
+  tempoFetching = true;
+  updateTempoStatus();
+  try {
+    await fetchTempoSeasons(Array.from(seasons));
+    tempoFetchError = null;
+    tempoLastSuccess = Date.now();
+  } catch (err) {
+    tempoFetchError = tempoErrorMessage(err);
+  } finally {
+    tempoFetching = false;
+  }
+  updateTempoStatus();
+  runStoredSimulation(); // recalcule la rentabilité avec les couleurs connues
+}
+
+/** Texte d'état (Paramètres) et rappel de tarification (Vue d'ensemble). */
+function updateTempoStatus() {
+  const statusEl = document.getElementById("tempoStatus");
+  const noteEl = document.getElementById("tarifNote");
+  if (settings.tarifMode !== "tempo") {
+    statusEl.textContent = "Formule heures pleines / creuses sélectionnée : les couleurs Tempo ne sont pas utilisées.";
+    statusEl.className = "file-status";
+    noteEl.textContent = "Tarification : heures pleines / creuses (jour " + settings.tarifJour + " €/kWh, nuit " + settings.tarifNuit + " €/kWh).";
+    return;
+  }
+  let text, isErr = false;
+  if (tempoFetching) {
+    text = "Chargement des couleurs Tempo…";
+  } else if (masterData.size === 0) {
+    text = "Importe ton historique pour charger les couleurs Tempo des jours concernés.";
+  } else {
+    const keys = neededTempoKeys();
+    let b = 0, w = 0, r = 0;
+    for (const k of keys) {
+      const c = tempoColors.get(k);
+      if (c === 1) b++; else if (c === 2) w++; else if (c === 3) r++;
+    }
+    const known = b + w + r, missing = keys.length - known;
+    text = "Couleurs Tempo : " + known + "/" + keys.length + " jours connus (" + b + " bleus, " + w + " blancs, " + r + " rouges)";
+    if (missing > 0) { text += " — " + missing + " jour(s) sans couleur, comptés en bleu"; isErr = true; }
+    text += ".";
+    if (tempoFetchError) { text += " Chargement impossible : " + tempoFetchError + "."; isErr = true; }
+  }
+  statusEl.textContent = text;
+  statusEl.className = "file-status" + (isErr ? " err" : tempoFetching ? "" : " ok");
+  noteEl.textContent = "Tarification Tempo (EDF). " + text;
+}
+
+/** Note affichée sous les courbes journalières : couleur du jour et prix applicables. */
+function tempoDayNoteHtml(dayKey) {
+  if (settings.tarifMode !== "tempo") return "";
+  const fmt = (v) => v.toLocaleString("fr-FR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  const dot = (c) => '<span style="color:' + (TEMPO_DOT_COLORS[c] || "#93a1b0") + '">●</span>';
+  const code = tempoColors.get(dayKey) || 0;
+  let html = "Couleur Tempo du jour : " + dot(code) + " ";
+  if (code === 0) {
+    html += "inconnue (comptée en bleu)";
+  } else {
+    const [hp, hc] = tempoPricesFor(code, settings);
+    html += TEMPO_NAMES[code] + " — HP " + fmt(hp) + " € · HC " + fmt(hc) + " €/kWh";
+  }
+  const d = new Date(dayKey + "T12:00:00");
+  d.setDate(d.getDate() - 1);
+  const prev = tempoColors.get(dayKeyOf(d)) || 0;
+  if (prev && prev !== code) html += " · de 0h à 6h : couleur de la veille " + dot(prev) + " " + TEMPO_NAMES[prev];
+  return html;
+}
+
+/** Petit point de couleur sous la date d'un bâton (formule Tempo uniquement). */
+function tempoDotSvg(cx, cy, dayKey) {
+  if (settings.tarifMode !== "tempo") return "";
+  const code = tempoColors.get(dayKey) || 0;
+  if (code === 0) {
+    return '<circle cx="' + cx.toFixed(1) + '" cy="' + cy + '" r="3" fill="none" stroke="#93a1b0" stroke-width="1" />';
+  }
+  return '<circle cx="' + cx.toFixed(1) + '" cy="' + cy + '" r="3.4" fill="' + TEMPO_DOT_COLORS[code] + '" stroke="#10161d" stroke-width="0.8" />';
+}
+
+document.getElementById("tempoRefreshBtn").addEventListener("click", () => ensureTempoColors(true));
 
 /* ============================================================
    2. DONNÉES HISTORISÉES — fusion et persistance
@@ -389,6 +618,7 @@ async function importFiles(files) {
 
   updateHistoryStatus();
   runStoredSimulation();
+  ensureTempoColors(false);
 }
 
 function updateHistoryStatus() {
@@ -516,7 +746,7 @@ function runSimulation(points, cfg) {
     totalConsoGrid += p.conso;
     totalRetourBrut += p.retour;
 
-    const tarif = isNightHour(p.hour, cfg.hcStart, cfg.hcEnd) ? cfg.tarifNuit : cfg.tarifJour;
+    const tarif = unitPrice(p.t, p.hour, cfg);
 
     // Autoconsommation directe de cette ligne (avant toute batterie)
     const autoconsoDirecteLigne = Math.max(0, p.prod - p.retour);
@@ -634,7 +864,7 @@ function simulateScenario(points, cfg, opts) {
     totalConsoGrid += p.conso;
     totalRetourBrut += p.retour;
 
-    const tarif = isNightHour(p.hour, cfg.hcStart, cfg.hcEnd) ? cfg.tarifNuit : cfg.tarifJour;
+    const tarif = unitPrice(p.t, p.hour, cfg);
     const autoconsoDirecteLigne = Math.max(0, p.prod - p.retour);
     totalGainPanneaux += autoconsoDirecteLigne * tarif;
 
@@ -686,7 +916,7 @@ function simulateBallonThermal(points, cfg) {
   for (const p of points) {
     totalProduction += p.prod;
     totalRetourBrut += p.retour;
-    const tarif = isNightHour(p.hour, cfg.hcStart, cfg.hcEnd) ? cfg.tarifNuit : cfg.tarifJour;
+    const tarif = unitPrice(p.t, p.hour, cfg);
     totalGainPanneaux += Math.max(0, p.prod - p.retour) * tarif;
 
     // Pertes thermiques (vers la température ambiante/eau froide, simplifiée)
@@ -856,7 +1086,7 @@ function renderAllDailyViews() {
  */
 function buildWeeklyBarsSVG(days, opts) {
   const W = 700, H = 290;
-  const padL = 40, padR = opts.padR || 10, padT = 22, padB = 28;
+  const padL = 40, padR = opts.padR || 10, padT = 22, padB = 36;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   const nBars = 3;
   const n = Math.max(days.length, 1);
@@ -889,7 +1119,8 @@ function buildWeeklyBarsSVG(days, opts) {
   days.forEach((d, i) => {
     const cx = padL + i * slotW + slotW / 2;
     bars += opts.drawDay(d, cx, g);
-    bars += '<text x="' + cx.toFixed(1) + '" y="' + (H - 8) + '" fill="#93a1b0" font-size="10" text-anchor="middle">' + fmtJourMois(d.key) + "</text>";
+    bars += '<text x="' + cx.toFixed(1) + '" y="' + (H - 14) + '" fill="#93a1b0" font-size="10" text-anchor="middle">' + fmtJourMois(d.key) + "</text>";
+    bars += tempoDotSvg(cx, H - 5, d.key); // couleur Tempo du jour, discrète
   });
 
   const extra = opts.extra ? opts.extra(g) : "";
@@ -1065,6 +1296,7 @@ function renderDailyView() {
   document.getElementById("dayNextBtn").disabled = dayIndex >= allDayKeys.length - 1;
 
   document.getElementById("dailyChart").innerHTML = buildLineChartSVG(points);
+  document.getElementById("dayTempoNote").innerHTML = tempoDayNoteHtml(key);
   document.getElementById("chartSettingsNote").textContent =
     "Simulé avec : capacité " + settings.capaciteKwh.toLocaleString("fr-FR") + " kWh · SOC min " +
     settings.socMinPct + "% · puissance max " + settings.puissanceMaxKw.toLocaleString("fr-FR") + " kW";
@@ -1208,6 +1440,7 @@ function renderResults(result) {
   renderAllWeeklyViews();
   renderAllDailyViews();
   renderSynthesePage();
+  updateTempoStatus();
 }
 
 /* ============================================================
@@ -1254,6 +1487,7 @@ function renderBallonDailyView() {
   document.getElementById("ballonDayNextBtn").disabled = dayIndex >= allDayKeys.length - 1;
 
   document.getElementById("ballonDailyChart").innerHTML = buildBallonTempChartSVG(points);
+  document.getElementById("ballonDayTempoNote").innerHTML = tempoDayNoteHtml(key);
 }
 
 /** Graphique SVG natif : production PV (kWh, axe gauche) et température ballon (°C, axe droit). */
@@ -1404,6 +1638,7 @@ document.getElementById("saveSettingsBtn").addEventListener("click", () => {
   toast.classList.add("show");
   setTimeout(() => toast.classList.remove("show"), 1600);
   runStoredSimulation();
+  ensureTempoColors(false);
 });
 
 document.getElementById("resetSettingsBtn").addEventListener("click", () => {
@@ -1411,6 +1646,7 @@ document.getElementById("resetSettingsBtn").addEventListener("click", () => {
   saveSettings(settings);
   fillSettingsForm();
   runStoredSimulation();
+  ensureTempoColors(false);
 });
 
 document.getElementById("clearDataBtn").addEventListener("click", () => {
@@ -1493,7 +1729,11 @@ function exportResults() {
     production_kWh: Number(p.prod.toFixed(4)),
     consommation_reseau_kWh: Number(p.conso.toFixed(4)),
     surplus_exporte_kWh: Number(p.retour.toFixed(4)),
+    prix_kWh_applique_euros: Number(unitPrice(p.t, p.hour, settings).toFixed(4)),
   }));
+
+  const couleursTempo = {};
+  for (const k of neededTempoKeys()) couleursTempo[k] = TEMPO_NAMES[tempoColors.get(k) || 0];
 
   const exportObj = {
     genere_le: new Date().toISOString(),
@@ -1503,6 +1743,11 @@ function exportResults() {
       nb_jours_couverts: rSans.nbJours,
     },
     parametres_actuels: settings,
+    tarification: {
+      formule: settings.tarifMode,
+      couleurs_tempo_par_jour_tempo: couleursTempo,
+      note: "Jour Tempo = 6h à 6h. Jour sans couleur connue : compté en bleu.",
+    },
     scenario_sans_stockage: {
       production_totale_kWh: rSans.totalProduction,
       consommation_reseau_totale_kWh: rSans.totalConsoGrid,
@@ -1546,6 +1791,8 @@ updateHistoryStatus();
 if (masterData.size > 0) {
   runStoredSimulation();
 }
+updateTempoStatus();
+ensureTempoColors(false);
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {

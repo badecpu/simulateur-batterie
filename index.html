@@ -46,6 +46,7 @@
       <div class="card card--solar">
         <h2>En résumé</h2>
         <p class="note" id="summaryText" style="margin:0; font-size:14px; line-height:1.5; color:var(--text);">–</p>
+        <p class="note" id="tarifNote" style="margin:8px 0 0;"></p>
       </div>
 
       <h2 class="section-title">Comparer les 3 scénarios</h2>
@@ -86,7 +87,7 @@
 
       <div class="chart-wrap">
         <h2>Bilan par jour : batterie ou ballon ?</h2>
-        <p class="note" style="margin:-4px 0 10px;">Sur 7 jours glissants, trois barres par jour de gauche à droite : la production des panneaux ; le scénario batterie (autoconsommation directe en bleu + énergie stockée en vert) ; le scénario ballon (autoconsommation directe en bleu + énergie envoyée au ballon en violet). Ce sont deux solutions alternatives, jamais cumulées. La semaine affichée est la même que sur les graphiques de « Mon scénario ».</p>
+        <p class="note" style="margin:-4px 0 10px;">Sur 7 jours glissants, trois barres par jour de gauche à droite : la production des panneaux ; le scénario batterie (autoconsommation directe en bleu + énergie stockée en vert) ; le scénario ballon (autoconsommation directe en bleu + énergie envoyée au ballon en violet). Ce sont deux solutions alternatives, jamais cumulées. La semaine affichée est la même que sur les graphiques de « Mon scénario ». En formule Tempo, le point sous chaque date indique la couleur Tempo du jour.</p>
         <div class="day-nav">
           <button id="ovWeekPrevBtn" class="day-nav-btn" aria-label="Semaine précédente">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -230,7 +231,7 @@
 
       <div class="chart-wrap">
         <h2>Bilan par jour : production, autoconsommation et batterie</h2>
-        <p class="note" style="margin:-4px 0 10px;">Sur 7 jours glissants. Pour chaque jour : ce que les panneaux ont produit, ce qui a été consommé directement puis stocké en batterie (empilés), et le niveau le plus haut atteint par la batterie. La semaine affichée est la même que sur les autres graphiques hebdomadaires.</p>
+        <p class="note" style="margin:-4px 0 10px;">Sur 7 jours glissants. Pour chaque jour : ce que les panneaux ont produit, ce qui a été consommé directement puis stocké en batterie (empilés), et le niveau le plus haut atteint par la batterie. La semaine affichée est la même que sur les autres graphiques hebdomadaires. En formule Tempo, le point sous chaque date indique la couleur Tempo du jour.</p>
         <div class="day-nav">
           <button id="battWeekPrevBtn" class="day-nav-btn" aria-label="Semaine précédente">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -271,6 +272,7 @@
         </div>
         <div id="dailyChart" class="svg-chart"></div>
         <div class="chart-settings-note" id="chartSettingsNote"></div>
+        <div class="chart-settings-note" id="dayTempoNote"></div>
         <div class="kpi-grid" style="margin-top:14px;">
           <div class="kpi accent-solar">
             <div class="label">Production PV du jour</div>
@@ -361,11 +363,12 @@
           <span class="legend-item"><span class="swatch" style="background:var(--battery)"></span>Température ballon (°C)</span>
         </div>
         <div id="ballonDailyChart" class="svg-chart"></div>
+        <div class="chart-settings-note" id="ballonDayTempoNote"></div>
       </div>
 
       <div class="chart-wrap">
         <h2>Bilan par jour : production, autoconsommation et ballon</h2>
-        <p class="note" style="margin:-4px 0 10px;">Sur 7 jours glissants. Pour chaque jour : la production des panneaux, l'autoconsommation directe (bleu) empilée avec l'énergie envoyée au ballon (vert), et la température maximale atteinte par le ballon (échelle en °C à droite, repère pointillé = consigne). La semaine affichée est la même que sur les autres graphiques hebdomadaires.</p>
+        <p class="note" style="margin:-4px 0 10px;">Sur 7 jours glissants. Pour chaque jour : la production des panneaux, l'autoconsommation directe (bleu) empilée avec l'énergie envoyée au ballon (vert), et la température maximale atteinte par le ballon (échelle en °C à droite, repère pointillé = consigne). La semaine affichée est la même que sur les autres graphiques hebdomadaires. En formule Tempo, le point sous chaque date indique la couleur Tempo du jour.</p>
         <div class="day-nav">
           <button id="ballonWeekPrevBtn" class="day-nav-btn" aria-label="Semaine précédente">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -485,7 +488,7 @@
       <div class="card">
         <h2>Hypothèses de la projection</h2>
         <p class="note" style="margin:0;">
-          Production estimée à partir de l'irradiance mensuelle moyenne des 12 derniers mois à Gerzat (ratio de performance 80%) — aucune donnée de production/injection réelle n'a été fournie, cette partie reste une simulation. Le total de consommation de chaque mois est calibré sur tes vraies moyennes Enedis (plusieurs années, si disponibles) ; la répartition heure par heure dans la journée reprend la forme observée dans ton historique Shelly importé (semaine/week-end, saison piscine). Ceci reste une estimation, pas une garantie — la météo réelle variera d'une année à l'autre.
+          Production estimée à partir de l'irradiance mensuelle moyenne des 12 derniers mois à Gerzat (ratio de performance 80%) — aucune donnée de production/injection réelle n'a été fournie, cette partie reste une simulation. Le total de consommation de chaque mois est calibré sur tes vraies moyennes Enedis (plusieurs années, si disponibles) ; la répartition heure par heure dans la journée reprend la forme observée dans ton historique Shelly importé (semaine/week-end, saison piscine). En formule Tempo, la couleur des jours à venir n'est pas connue : le prix du kWh futur est la moyenne des prix pondérée par la fréquence historique des couleurs de chaque mois (saisons passées). Ceci reste une estimation, pas une garantie — la météo réelle variera d'une année à l'autre.
         </p>
       </div>
     </div>
@@ -500,7 +503,15 @@
     </div>
 
     <div class="card card--grid">
-      <h2>Tarifs électricité</h2>
+      <h2>Tarification de l'électricité</h2>
+      <div class="field">
+        <label for="tarifMode">Formule</label>
+        <select id="tarifMode">
+          <option value="tempo">Tempo (EDF) : prix selon la couleur du jour</option>
+          <option value="hphc">Heures pleines / heures creuses</option>
+        </select>
+      </div>
+      <p class="note" style="margin:0 0 12px;">Les prix « jour » et « nuit » ci-dessous servent à la formule heures pleines / creuses. Les heures creuses (début / fin) servent aux deux formules : en Tempo, elles vont de 22h à 6h.</p>
       <div class="field-row">
         <div class="field">
           <label for="tarifJour">Tarif jour (€/kWh)</label>
@@ -521,6 +532,43 @@
           <input type="number" id="hcEnd" step="1" min="0" max="23">
         </div>
       </div>
+    </div>
+
+    <div class="card card--grid">
+      <h2>Tempo : prix du kWh par couleur</h2>
+      <p class="note" style="margin:-6px 0 12px;">Grille TTC EDF (tarif réglementé) en vigueur depuis le 1er août 2026 — à vérifier avec ton contrat. Le jour Tempo va de 6h à 6h : de 0h à 6h, c'est la couleur de la veille qui s'applique. Les couleurs des jours importés sont chargées automatiquement depuis api-couleur-tempo.fr.</p>
+      <div class="field-row">
+        <div class="field">
+          <label for="tempoBleuHP">Bleu — heures pleines (€/kWh)</label>
+          <input type="number" id="tempoBleuHP" step="0.0001" min="0">
+        </div>
+        <div class="field">
+          <label for="tempoBleuHC">Bleu — heures creuses (€/kWh)</label>
+          <input type="number" id="tempoBleuHC" step="0.0001" min="0">
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="tempoBlancHP">Blanc — heures pleines (€/kWh)</label>
+          <input type="number" id="tempoBlancHP" step="0.0001" min="0">
+        </div>
+        <div class="field">
+          <label for="tempoBlancHC">Blanc — heures creuses (€/kWh)</label>
+          <input type="number" id="tempoBlancHC" step="0.0001" min="0">
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="tempoRougeHP">Rouge — heures pleines (€/kWh)</label>
+          <input type="number" id="tempoRougeHP" step="0.0001" min="0">
+        </div>
+        <div class="field">
+          <label for="tempoRougeHC">Rouge — heures creuses (€/kWh)</label>
+          <input type="number" id="tempoRougeHC" step="0.0001" min="0">
+        </div>
+      </div>
+      <button class="btn btn-secondary" id="tempoRefreshBtn">Actualiser les couleurs Tempo</button>
+      <div class="file-status" id="tempoStatus"></div>
     </div>
 
     <div class="card card--solar">

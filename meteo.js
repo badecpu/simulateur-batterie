@@ -226,6 +226,73 @@ function normalizeShape(profile) {
 }
 
 /* ============================================================
+   3c. TARIFICATION TEMPO — prix moyen attendu d'un kWh futur
+   ============================================================ */
+
+// Répartition officielle des jours Tempo sur une saison : 300 bleus, 43 blancs, 22 rouges.
+const OFFICIAL_TEMPO_FREQ = { 1: 300 / 365, 2: 43 / 365, 3: 22 / 365 };
+
+/**
+ * Prix du kWh d'une heure future. En formule Tempo, la couleur des jours à venir est
+ * inconnue : on prend la moyenne des prix pondérée par la fréquence de chaque couleur
+ * pour ce mois (tempoFreq), sinon la répartition officielle annuelle.
+ */
+function projectionUnitPrice(month0, hour, cfg, tempoFreq) {
+  const night = isNightHour(hour, cfg.hcStart, cfg.hcEnd);
+  if (cfg.tarifMode !== "tempo") return night ? cfg.tarifNuit : cfg.tarifJour;
+  const f = (tempoFreq && tempoFreq[month0 + 1]) || OFFICIAL_TEMPO_FREQ;
+  let price = 0;
+  for (const code of [1, 2, 3]) {
+    const [hp, hc] = tempoPricesFor(code, cfg);
+    price += f[code] * (night ? hc : hp);
+  }
+  return price;
+}
+
+/** Charge (si besoin) les couleurs des 3 dernières saisons Tempo complètes. */
+async function ensureTempoHistory() {
+  const now = new Date();
+  const currentStart = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
+  const daysBySeason = {};
+  for (const key of tempoColors.keys()) {
+    const y = Number(key.slice(0, 4)), mo = Number(key.slice(5, 7));
+    const s = mo >= 9 ? y : y - 1;
+    daysBySeason[s] = (daysBySeason[s] || 0) + 1;
+  }
+  const toFetch = [currentStart - 1, currentStart - 2, currentStart - 3]
+    .filter((s) => (daysBySeason[s] || 0) < 300)
+    .map((s) => s + "-" + (s + 1));
+  if (toFetch.length) await fetchTempoSeasons(toFetch);
+}
+
+/** Fréquence de chaque couleur par mois calendaire, sur les saisons complètes déjà chargées. */
+function computeTempoMonthlyFreq() {
+  const now = new Date();
+  const currentStart = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
+  const counts = {};
+  for (let mo = 1; mo <= 12; mo++) counts[mo] = { 1: 0, 2: 0, 3: 0, n: 0 };
+  for (const [key, code] of tempoColors) {
+    const y = Number(key.slice(0, 4)), mo = Number(key.slice(5, 7));
+    const seasonStart = mo >= 9 ? y : y - 1;
+    if (seasonStart >= currentStart) continue; // saison en cours : incomplète, on l'ignore
+    counts[mo][code]++;
+    counts[mo].n++;
+  }
+  const freq = {};
+  let usedHistory = false;
+  for (let mo = 1; mo <= 12; mo++) {
+    const c = counts[mo];
+    if (c.n >= 20) {
+      freq[mo] = { 1: c[1] / c.n, 2: c[2] / c.n, 3: c[3] / c.n };
+      usedHistory = true;
+    } else {
+      freq[mo] = OFFICIAL_TEMPO_FREQ;
+    }
+  }
+  return { freq, usedHistory };
+}
+
+/* ============================================================
    4. MOTEUR DE PROJECTION SUR 12 MOIS GLISSANTS
    ============================================================ */
 
@@ -234,7 +301,7 @@ function normalizeShape(profile) {
  * garde son état d'un mois à l'autre) à partir de la climatologie météo et des
  * profils de consommation réels, puis agrège par mois et sur l'année.
  */
-function runYearProjection(climatology, consoProfilesInSeason, cfg, enedisMonthlyClim) {
+function runYearProjection(climatology, consoProfilesInSeason, cfg, enedisMonthlyClim, tempoFreq) {
   const consoProfilesOffSeason = {
     weekday: buildOffSeasonProfile(consoProfilesInSeason.weekday, cfg),
     weekend: buildOffSeasonProfile(consoProfilesInSeason.weekend, cfg),
@@ -297,7 +364,7 @@ function runYearProjection(climatology, consoProfilesInSeason, cfg, enedisMonthl
         const dechargeable = Math.min(deficit, dispo, puissanceMaxKw);
         soc -= dechargeable;
 
-        const tarif = isNightHour(hour, cfg.hcStart, cfg.hcEnd) ? cfg.tarifNuit : cfg.tarifJour;
+        const tarif = projectionUnitPrice(month, hour, cfg, tempoFreq);
 
         const r = monthlyResults[mi];
         r.prod += prod;
@@ -327,7 +394,7 @@ function runYearProjection(climatology, consoProfilesInSeason, cfg, enedisMonthl
  * (mutuellement exclusif avec la batterie) : modèle thermique continu sur
  * les 12 mois, charge solaire plafonnée par la température limite.
  */
-function runYearProjectionBallon(climatology, consoProfilesInSeason, cfg, enedisMonthlyClim) {
+function runYearProjectionBallon(climatology, consoProfilesInSeason, cfg, enedisMonthlyClim, tempoFreq) {
   const consoProfilesOffSeason = {
     weekday: buildOffSeasonProfile(consoProfilesInSeason.weekday, cfg),
     weekend: buildOffSeasonProfile(consoProfilesInSeason.weekend, cfg),
@@ -397,7 +464,7 @@ function runYearProjectionBallon(climatology, consoProfilesInSeason, cfg, enedis
           T += diverti / kwhPerDegC;
         }
 
-        const tarif = isNightHour(hour, cfg.hcStart, cfg.hcEnd) ? cfg.tarifNuit : cfg.tarifJour;
+        const tarif = projectionUnitPrice(month, hour, cfg, tempoFreq);
 
         const r = monthlyResults[mi];
         r.prod += prod;
@@ -541,15 +608,31 @@ async function loadMeteoAndProject() {
     const enedisDaily = await fetchEnedisData();
     const enedisClim = enedisDaily ? computeEnedisMonthlyClimatology(enedisDaily) : null;
 
+    // Formule Tempo : couleurs des jours à venir inconnues -> fréquence historique par mois
+    let tempoFreq = null;
+    let tempoNote = "";
+    if (settings.tarifMode === "tempo") {
+      try {
+        await ensureTempoHistory();
+      } catch (err) {
+        tempoNote = " Couleurs Tempo historiques indisponibles (" + tempoErrorMessage(err) + ").";
+      }
+      const tf = computeTempoMonthlyFreq();
+      tempoFreq = tf.freq;
+      tempoNote += tf.usedHistory
+        ? " Tempo : fréquence des couleurs observée sur les saisons passées."
+        : " Tempo : répartition officielle 300 bleus / 43 blancs / 22 rouges (historique insuffisant).";
+    }
+
     const climatology = computeMonthlyClimatology(weatherDays);
     const consoProfiles = computeTypicalConsoProfiles();
-    const { monthlyResults, totals } = runYearProjection(climatology, consoProfiles, settings, enedisClim);
-    const { monthlyResults: monthlyResultsBallon, totals: totalsBallon } = runYearProjectionBallon(climatology, consoProfiles, settings, enedisClim);
+    const { monthlyResults, totals } = runYearProjection(climatology, consoProfiles, settings, enedisClim, tempoFreq);
+    const { monthlyResults: monthlyResultsBallon, totals: totalsBallon } = runYearProjectionBallon(climatology, consoProfiles, settings, enedisClim, tempoFreq);
 
     renderMeteoResults(weatherDays, monthlyResults, totals, monthlyResultsBallon, totalsBallon);
 
     meteoStatusEl.textContent = weatherDays.length.toLocaleString("fr-FR") + " jours météo chargés (Gerzat, Open-Meteo)" +
-      (enedisDaily ? " · conso calibrée sur " + enedisDaily.length.toLocaleString("fr-FR") + " jours réels Enedis." : ".");
+      (enedisDaily ? " · conso calibrée sur " + enedisDaily.length.toLocaleString("fr-FR") + " jours réels Enedis." : ".") + tempoNote;
     meteoStatusEl.className = "file-status ok";
   } catch (err) {
     console.error(err);

@@ -1,4 +1,4 @@
-const CACHE_NAME = "battsim-cache-v30";
+const CACHE_NAME = "battsim-cache-v31";
 
 const APP_SHELL = [
   "./",
