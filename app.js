@@ -1260,6 +1260,234 @@ function buildOverviewWeeklyBarsSVG(days) {
   });
 }
 
+/* ============================================================
+   5d. COURBES CUMULÉES — rentabilité (% de l'investissement amorti) et argent économisé (€)
+   ============================================================ */
+
+// Deux graphiques en courbes (Vue d'ensemble), 3 courbes chacun : panneaux seuls, scénario
+// batterie, scénario ballon. Les valeurs sont CUMULÉES depuis le 1er jour de l'historique
+// importé ; seule la fenêtre affichée (3 mois glissants) change quand on navigue.
+// Définition identique au tableau comparatif : batterie et ballon sont comptés SEULS
+// (hors panneaux), chacun face à son propre prix d'achat.
+const RENTA_WINDOW_MONTHS = 3; // largeur de la fenêtre affichée
+const RENTA_STEP_MONTHS = 1;   // pas des flèches
+const RENTA_COLORS = { pv: "#f0a94e", batt: "#4fc9a0", ballon: "#c97bda" };
+
+let rentaDays = [];     // [{key, pv, batt, ballon}] économies cumulées (€) à la fin de chaque jour
+let rentaEndKey = null; // dernier jour de la fenêtre affichée ("AAAA-MM-JJ")
+
+function keyToDate(key) {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+/** Décale une date "AAAA-MM-JJ" de n mois (le 31 devient le dernier jour du mois cible si besoin). */
+function addMonthsKey(key, n) {
+  const d = keyToDate(key);
+  const day = d.getDate();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + n);
+  const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  d.setDate(Math.min(day, lastDay));
+  return dayKeyOf(d);
+}
+
+/**
+ * Économies cumulées (€) par jour pour les 3 scénarios, à partir des séries horaires déjà
+ * simulées : panneaux = autoconsommation directe × tarif ; batterie = énergie déchargée ×
+ * tarif ; ballon = énergie déviée ÷ rendement chaudière × prix du gaz.
+ */
+function computeRentaDaily(battSeries, ballonSeries) {
+  const rend = Math.max(0.01, settings.ballonRendementChaudiere / 100);
+  const byDay = new Map();
+  const row = (key) => {
+    if (!byDay.has(key)) byDay.set(key, { key, pv: 0, batt: 0, ballon: 0 });
+    return byDay.get(key);
+  };
+  for (const p of battSeries) {
+    const tarif = unitPrice(p.t.getTime(), p.t.getHours(), settings);
+    const e = row(dayKeyOf(p.t));
+    e.pv += Math.max(0, p.prod - p.retour) * tarif;
+    e.batt += p.dech * tarif;
+  }
+  for (const p of ballonSeries) {
+    row(dayKeyOf(p.t)).ballon += (p.diverti / rend) * settings.ballonTarifGazKwh;
+  }
+  const days = Array.from(byDay.values()).sort((a, b) => (a.key < b.key ? -1 : 1));
+  let cPv = 0, cBatt = 0, cBallon = 0;
+  return days.map((d) => {
+    cPv += d.pv; cBatt += d.batt; cBallon += d.ballon;
+    return { key: d.key, pv: cPv, batt: cBatt, ballon: cBallon };
+  });
+}
+
+/** Conserve la fenêtre affichée ; si elle était sur le dernier jour, elle suit le nouveau dernier jour. */
+function syncRentaSelection(prevLastKey) {
+  const last = rentaDays.length ? rentaDays[rentaDays.length - 1].key : null;
+  if (!last) { rentaEndKey = null; return; }
+  if (rentaEndKey === null || rentaEndKey === prevLastKey || rentaEndKey > last) rentaEndKey = last;
+}
+
+/** Bornes de navigation : la fenêtre ne descend pas sous 3 mois d'historique (si disponible). */
+function rentaBounds() {
+  const first = rentaDays[0].key;
+  const last = rentaDays[rentaDays.length - 1].key;
+  let minEnd = addMonthsKey(first, RENTA_WINDOW_MONTHS);
+  if (minEnd > last) minEnd = last;
+  return { first, last, minEnd };
+}
+
+function shiftRenta(direction) {
+  if (rentaDays.length === 0) return;
+  const b = rentaBounds();
+  let target = addMonthsKey(rentaEndKey, direction * RENTA_STEP_MONTHS);
+  if (target > b.last) target = b.last;
+  if (target < b.minEnd) target = b.minEnd;
+  rentaEndKey = target;
+  renderRentaViews();
+}
+
+/** Jours de la fenêtre affichée : [fin − 3 mois ; fin], rognée au début de l'historique. */
+function rentaWindowRows() {
+  const b = rentaBounds();
+  const startCandidate = addMonthsKey(rentaEndKey, -RENTA_WINDOW_MONTHS);
+  const startKey = startCandidate < b.first ? b.first : startCandidate;
+  return {
+    startKey,
+    endKey: rentaEndKey,
+    rows: rentaDays.filter((d) => d.key >= startKey && d.key <= rentaEndKey),
+  };
+}
+
+function niceScale(maxVal) {
+  const max = maxVal > 0 ? maxVal : 1;
+  const raw = max / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+  return { step, max: step * 4 };
+}
+
+/**
+ * Graphique SVG en courbes. series : [{color, vals[]}] alignées sur rows (null = pas de courbe).
+ * opts : { fmtTick(v), refLine? } — refLine : valeur d'une ligne de repère pointillée (ex. 100 %).
+ */
+function buildRentaLinesSVG(win, series, opts) {
+  const W = 700, H = 290;
+  const padL = 50, padR = 14, padT = 16, padB = 30;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const rows = win.rows;
+
+  let peak = 0;
+  series.forEach((s) => s.vals.forEach((v) => { if (v != null && v > peak) peak = v; }));
+  if (opts.refLine != null && peak >= opts.refLine * 0.5) peak = Math.max(peak, opts.refLine);
+  const sc = niceScale(peak * 1.08);
+
+  const t0 = keyToDate(win.startKey).getTime();
+  const t1 = keyToDate(win.endKey).getTime();
+  const xAt = (key) => padL + (t1 > t0 ? ((keyToDate(key).getTime() - t0) / (t1 - t0)) * plotW : plotW / 2);
+  const yAt = (v) => padT + plotH * (1 - v / sc.max);
+
+  let grid = "";
+  for (let i = 0; i <= 4; i++) {
+    const v = sc.step * i;
+    const yy = yAt(v).toFixed(1);
+    grid += '<line x1="' + padL + '" y1="' + yy + '" x2="' + (W - padR) + '" y2="' + yy + '" stroke="#2a333f" stroke-width="1" />' +
+      '<text x="' + (padL - 6) + '" y="' + (Number(yy) + 3).toFixed(1) + '" fill="#93a1b0" font-size="10" text-anchor="end">' + opts.fmtTick(v, sc.step) + "</text>";
+  }
+
+  let ref = "";
+  if (opts.refLine != null && opts.refLine <= sc.max) {
+    const yr = yAt(opts.refLine).toFixed(1);
+    ref = '<line x1="' + padL + '" y1="' + yr + '" x2="' + (W - padR) + '" y2="' + yr + '" stroke="#eef2f6" stroke-opacity="0.5" stroke-width="1" stroke-dasharray="4 3" />' +
+      '<text x="' + (W - padR - 2) + '" y="' + (Number(yr) - 4).toFixed(1) + '" fill="#93a1b0" font-size="10" text-anchor="end">' + (opts.refLabel || "") + "</text>";
+  }
+
+  // 4 repères de date régulièrement espacés sur la fenêtre
+  let xLabels = "";
+  const nTicks = t1 > t0 ? 4 : 1;
+  for (let i = 0; i < nTicks; i++) {
+    const tt = nTicks === 1 ? t0 : t0 + ((t1 - t0) * i) / (nTicks - 1);
+    const dd = new Date(tt);
+    const anchor = nTicks === 1 ? "middle" : i === 0 ? "start" : i === nTicks - 1 ? "end" : "middle";
+    const xx = nTicks === 1 ? padL + plotW / 2 : padL + (plotW * i) / (nTicks - 1);
+    xLabels += '<text x="' + xx.toFixed(1) + '" y="' + (H - 10) + '" fill="#93a1b0" font-size="10" text-anchor="' + anchor + '">' +
+      fmtJourMois(dayKeyOf(dd)) + "</text>";
+  }
+
+  let lines = "";
+  series.forEach((s) => {
+    const pts = [];
+    rows.forEach((r, i) => { if (s.vals[i] != null) pts.push([xAt(r.key), yAt(s.vals[i])]); });
+    if (pts.length === 0) return;
+    if (pts.length > 1) {
+      lines += '<polyline fill="none" stroke="' + s.color + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="' +
+        pts.map((p) => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ") + '" />';
+    }
+    const end = pts[pts.length - 1];
+    lines += '<circle cx="' + end[0].toFixed(1) + '" cy="' + end[1].toFixed(1) + '" r="3.5" fill="' + s.color + '" />';
+  });
+
+  return '<svg viewBox="0 0 ' + W + " " + H + '" xmlns="http://www.w3.org/2000/svg">' + grid + ref + xLabels + lines + "</svg>";
+}
+
+function fmtPctPrecis(v) {
+  return v.toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " %";
+}
+
+/** Rend les 2 graphiques (même fenêtre) et met à jour libellés, flèches et résumés chiffrés. */
+function renderRentaViews() {
+  const ids = ["rentaPct", "rentaEur"];
+  if (rentaDays.length === 0 || rentaEndKey === null) {
+    ids.forEach((p) => {
+      document.getElementById(p + "Label").textContent = "Aucune donnée";
+      document.getElementById(p + "Chart").innerHTML = "";
+      document.getElementById(p + "Summary").textContent = "";
+      document.getElementById(p + "PrevBtn").disabled = true;
+      document.getElementById(p + "NextBtn").disabled = true;
+    });
+    return;
+  }
+
+  const win = rentaWindowRows();
+  const b = rentaBounds();
+  const rows = win.rows;
+  const lastRow = rows[rows.length - 1];
+  const label = fmtJourMois(win.startKey) + " → " + fmtJourMois(win.endKey) + "/" + win.endKey.slice(0, 4);
+  ids.forEach((p) => {
+    document.getElementById(p + "Label").textContent = label;
+    document.getElementById(p + "PrevBtn").disabled = rentaEndKey <= b.minEnd;
+    document.getElementById(p + "NextBtn").disabled = rentaEndKey >= b.last;
+  });
+
+  const invest = { pv: settings.prixPanneaux, batt: settings.prixBatterie, ballon: settings.ballonPrix };
+  const noms = { pv: "Panneaux seuls", batt: "Batterie", ballon: "Ballon" };
+  const keys = ["pv", "batt", "ballon"];
+  const dateFin = fmtJourMois(win.endKey) + "/" + win.endKey.slice(0, 4);
+
+  // Graphique 1 — % de l'investissement amorti (économies cumulées ÷ prix d'achat)
+  const pctSeries = keys.map((k) => ({
+    color: RENTA_COLORS[k],
+    vals: rows.map((r) => (invest[k] > 0 ? (r[k] / invest[k]) * 100 : null)),
+  }));
+  document.getElementById("rentaPctChart").innerHTML = buildRentaLinesSVG(win, pctSeries, {
+    fmtTick: (v, step) => v.toLocaleString("fr-FR", { maximumFractionDigits: Number.isInteger(step) ? 0 : 2 }) + " %",
+    refLine: 100,
+    refLabel: "investissement remboursé",
+  });
+  document.getElementById("rentaPctSummary").textContent =
+    "Au " + dateFin + " : " +
+    keys.map((k) => noms[k] + " " + (invest[k] > 0 ? fmtPctPrecis((lastRow[k] / invest[k]) * 100) : "n/a (prix à 0 €)")).join(" · ") + ".";
+
+  // Graphique 2 — argent économisé cumulé (€)
+  const eurSeries = keys.map((k) => ({ color: RENTA_COLORS[k], vals: rows.map((r) => r[k]) }));
+  document.getElementById("rentaEurChart").innerHTML = buildRentaLinesSVG(win, eurSeries, {
+    fmtTick: (v, step) => v.toLocaleString("fr-FR", { maximumFractionDigits: Number.isInteger(step) ? 0 : 2 }) + " €",
+  });
+  document.getElementById("rentaEurSummary").textContent =
+    "Au " + dateFin + " : " + keys.map((k) => noms[k] + " " + fmtEuro(lastRow[k])).join(" · ") + ".";
+}
+
 // Flèches de navigation : les 3 graphiques hebdomadaires partagent la même semaine.
 document.getElementById("ovWeekPrevBtn").addEventListener("click", () => shiftWeek(-1));
 document.getElementById("ovWeekNextBtn").addEventListener("click", () => shiftWeek(1));
@@ -1267,6 +1495,12 @@ document.getElementById("battWeekPrevBtn").addEventListener("click", () => shift
 document.getElementById("battWeekNextBtn").addEventListener("click", () => shiftWeek(1));
 document.getElementById("ballonWeekPrevBtn").addEventListener("click", () => shiftWeek(-1));
 document.getElementById("ballonWeekNextBtn").addEventListener("click", () => shiftWeek(1));
+
+// Flèches des 2 courbes cumulées : même fenêtre de 3 mois pour les deux graphiques.
+["rentaPct", "rentaEur"].forEach((p) => {
+  document.getElementById(p + "PrevBtn").addEventListener("click", () => shiftRenta(-1));
+  document.getElementById(p + "NextBtn").addEventListener("click", () => shiftRenta(1));
+});
 
 /* ============================================================
    6b. VUE JOURNALIÈRE — navigation < / > entre les jours
@@ -1439,6 +1673,10 @@ function renderResults(result) {
   syncSharedSelection(battBilan.map((d) => d.key));
   renderAllWeeklyViews();
   renderAllDailyViews();
+  const prevRentaLast = rentaDays.length ? rentaDays[rentaDays.length - 1].key : null;
+  rentaDays = computeRentaDaily(result.series, ballonDailySeries);
+  syncRentaSelection(prevRentaLast);
+  renderRentaViews();
   renderSynthesePage();
   updateTempoStatus();
 }
@@ -1801,3 +2039,4 @@ if ("serviceWorker" in navigator) {
     });
   });
 }
+

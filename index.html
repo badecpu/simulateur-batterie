@@ -108,6 +108,49 @@
         <div id="ovWeeklyChart" class="svg-chart"></div>
       </div>
 
+
+      <div class="chart-wrap">
+        <h2>Rentabilité : part de l'investissement amorti</h2>
+        <p class="note" style="margin:-4px 0 10px;">Économies cumulées depuis le début de ton historique, rapportées au prix d'achat de chaque équipement (100 % = investissement remboursé). Batterie et ballon sont comptés seuls, hors panneaux, comme dans le tableau comparatif. Fenêtre de 3 mois glissants, à naviguer avec les flèches (pas d'un mois).</p>
+        <div class="day-nav">
+          <button id="rentaPctPrevBtn" class="day-nav-btn" aria-label="Période précédente">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <span id="rentaPctLabel" class="day-label" style="min-width:150px;">–</span>
+          <button id="rentaPctNextBtn" class="day-nav-btn" aria-label="Période suivante">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+        <div class="legend-row">
+          <span class="legend-item"><span class="swatch" style="background:#f0a94e"></span>Panneaux seuls</span>
+          <span class="legend-item"><span class="swatch" style="background:#4fc9a0"></span>Scénario batterie</span>
+          <span class="legend-item"><span class="swatch" style="background:#c97bda"></span>Scénario ballon</span>
+        </div>
+        <div id="rentaPctChart" class="svg-chart"></div>
+        <p class="note" id="rentaPctSummary" style="margin:8px 6px 0;"></p>
+      </div>
+
+      <div class="chart-wrap">
+        <h2>Argent économisé (cumulé)</h2>
+        <p class="note" style="margin:-4px 0 10px;">Mêmes courbes, en euros économisés depuis le début de ton historique. Même fenêtre de 3 mois glissants que le graphique précédent.</p>
+        <div class="day-nav">
+          <button id="rentaEurPrevBtn" class="day-nav-btn" aria-label="Période précédente">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <span id="rentaEurLabel" class="day-label" style="min-width:150px;">–</span>
+          <button id="rentaEurNextBtn" class="day-nav-btn" aria-label="Période suivante">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+        <div class="legend-row">
+          <span class="legend-item"><span class="swatch" style="background:#f0a94e"></span>Panneaux seuls</span>
+          <span class="legend-item"><span class="swatch" style="background:#4fc9a0"></span>Scénario batterie</span>
+          <span class="legend-item"><span class="swatch" style="background:#c97bda"></span>Scénario ballon</span>
+        </div>
+        <div id="rentaEurChart" class="svg-chart"></div>
+        <p class="note" id="rentaEurSummary" style="margin:8px 6px 0;"></p>
+      </div>
+
       <h2 class="section-title">Détail panneaux seuls</h2>
       <div class="kpi-grid">
         <div class="kpi accent-solar">
@@ -762,3 +805,4 @@
 <script src="meteo.js" defer></script>
 </body>
 </html>
+
