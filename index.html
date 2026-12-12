@@ -443,6 +443,55 @@
 
   </section>
 
+  <!-- ================= SYNTHÈSE ================= -->
+  <section class="view" id="view-synthese">
+
+    <div id="synthEmpty" class="empty-state">
+      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7 3h8l4 4v14H7zM15 3v4h4M10 14l2 2 3-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <p>Importe ton historique Shelly dans Vue d'ensemble pour voir la synthèse des scénarios.</p>
+    </div>
+
+    <div id="synthContent" style="display:none;">
+
+      <div class="syn-hero">
+        <h2 class="syn-title">Valorisation du surplus photovoltaïque : batterie vs ballon ECS</h2>
+        <p class="syn-sub" id="synHeroSub">–</p>
+      </div>
+
+      <div class="card">
+        <h2 id="synCtxTitle">Contexte et bilan de la période simulée</h2>
+        <p class="note" id="synCtxText" style="margin:-4px 0 12px;"></p>
+        <div class="syn-tiles">
+          <div class="syn-tile syn-tile--solar">
+            <div class="syn-tile-label">Total production solaire</div>
+            <div class="syn-tile-value" id="synTileProd">–</div>
+            <div class="syn-tile-note">Production mesurée sur la période</div>
+          </div>
+          <div class="syn-tile syn-tile--warn">
+            <div class="syn-tile-label">Surplus non valorisé</div>
+            <div class="syn-tile-value" id="synTileSurplus">–</div>
+            <div class="syn-tile-note" id="synTileSurplusNote"></div>
+          </div>
+          <div class="syn-tile syn-tile--grid">
+            <div class="syn-tile-label">Énergie réseau consommée</div>
+            <div class="syn-tile-value" id="synTileReseau">–</div>
+            <div class="syn-tile-note" id="synTileReseauNote"></div>
+          </div>
+        </div>
+        <p class="note" id="synTilesScenario" style="margin:10px 0 0;"></p>
+      </div>
+
+      <div class="card">
+        <h2>Comparatif financier et technique des 3 scénarios</h2>
+        <div id="synTable" class="syn-table"></div>
+        <p class="note" id="synReco" style="margin:12px 0 0; font-size:14px; line-height:1.5; color:var(--text);"></p>
+        <p class="note" style="margin:8px 0 0;">Batterie et ballon sont chiffrés seuls, en plus des panneaux (déjà comptés dans « PV seul »). Un seul stockage à la fois, jamais les deux. Chiffres annualisés à partir de ton historique importé.</p>
+      </div>
+
+    </div>
+
+  </section>
+
   <!-- ================= MÉTÉO & PROJECTION 1 AN ================= -->
   <section class="view" id="view-meteo">
 
@@ -791,6 +840,10 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18M7 14l4-4 3 3 5-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
     Mon scénario
   </button>
+  <button data-view="synthese">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h8l4 4v14H7zM15 3v4h4M10 14l2 2 3-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    Synthèse
+  </button>
   <button data-view="meteo">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17.5 19a4.5 4.5 0 0 0 0-9 6 6 0 0 0-11.3-2A5 5 0 0 0 6 18" stroke-linecap="round" stroke-linejoin="round"/></svg>
     Météo
@@ -805,4 +858,3 @@
 <script src="meteo.js" defer></script>
 </body>
 </html>
-

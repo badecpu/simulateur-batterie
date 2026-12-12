@@ -435,6 +435,7 @@ document.querySelectorAll(".scenario-switch-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     localStorage.setItem(SCENARIO_KEY, btn.dataset.scenario);
     showScenarioBlock(btn.dataset.scenario);
+    renderSyntheseVisuelle();
   });
 });
 
@@ -1630,6 +1631,8 @@ function renderResults(result) {
   document.getElementById("resultsEmpty").style.display = "none";
   document.getElementById("results").style.display = "block";
   document.getElementById("scenarioNoData").style.display = "none";
+  document.getElementById("synthEmpty").style.display = "none";
+  document.getElementById("synthContent").style.display = "block";
 
   const k = result.kpis;
 
@@ -1678,6 +1681,7 @@ function renderResults(result) {
   syncRentaSelection(prevRentaLast);
   renderRentaViews();
   renderSynthesePage();
+  renderSyntheseVisuelle();
   updateTempoStatus();
 }
 
@@ -1853,6 +1857,139 @@ function renderSynthesePage() {
 }
 
 /* ============================================================
+   9d. PAGE SYNTHÈSE VISUELLE — le scénario mis en avant suit la simulation
+   ============================================================ */
+
+// Un stockage n'est recommandé que s'il se rembourse en moins de N ans ;
+// sinon les panneaux seuls restent mis en avant.
+const SYN_ROI_MAX_ANNEES = 15;
+
+function renderSyntheseVisuelle() {
+  if (masterData.size === 0) return;
+  const points = Array.from(masterData.values()).sort((a, b) => a.t - b.t);
+
+  // --- Calcul des 3 scénarios (mêmes simulations que le tableau de Vue d'ensemble) ---
+  const rSans = simulateScenario(points, settings, { battery: false });
+  const rBatt = simulateScenario(points, settings, { battery: true });
+  const rBallon = simulateBallonThermal(points, settings);
+
+  const prod = rSans.totalProduction;
+  const directeKwh = Math.max(0, prod - rSans.totalRetourBrut);
+  const pctOf = (kwh) => (prod > 0 ? Math.min(100, (kwh / prod) * 100) : 0);
+  const roiOf = (invest, eco) => (eco > 0 ? invest / eco : null);
+
+  const sc = {
+    sans: {
+      key: "sans", nom: "PV seul", sousNom: "(Référence)",
+      invest: settings.prixPanneaux,
+      autoKwh: directeKwh,
+      eco: rSans.gainPanneauxAnnuel,
+      reseauKwh: rSans.totalConsoGrid,
+    },
+    batterie: {
+      key: "batterie", nom: "Option A", sousNom: "Batterie",
+      invest: settings.prixBatterie,
+      autoKwh: directeKwh + rBatt.totalCouvertBatt,
+      eco: rBatt.economieBattAnnuel,
+      reseauKwh: Math.max(0, rSans.totalConsoGrid - rBatt.totalCouvertBatt),
+    },
+    ballon: {
+      key: "ballon", nom: "Option B", sousNom: "Ballon ECS",
+      invest: settings.ballonPrix,
+      autoKwh: directeKwh + rBallon.totalDiverti,
+      eco: rBallon.economieBallonAnnuel,
+      reseauKwh: rSans.totalConsoGrid, // le ballon remplace du gaz, pas de l'électricité du réseau
+    },
+  };
+  for (const s of Object.values(sc)) {
+    s.autoPct = pctOf(s.autoKwh);
+    s.surplusKwh = Math.max(0, prod - s.autoKwh);
+    s.roi = roiOf(s.invest, s.eco);
+  }
+  // Le ballon a son propre calcul de % (plafonné) — on garde la valeur du modèle thermique.
+  sc.ballon.autoPct = rBallon.autoconsoPct;
+
+  // --- Scénario recommandé : meilleur retour sur investissement ---
+  const candidats = [sc.batterie, sc.ballon].filter((s) => s.roi != null && s.roi <= SYN_ROI_MAX_ANNEES);
+  const reco = candidats.length ? candidats.reduce((x, y) => (x.roi < y.roi ? x : y)) : sc.sans;
+  const choix = loadScenarioChoice(); // scénario ouvert dans « Mon scénario »
+
+  // --- En-tête & contexte ---
+  const debut = new Date(points[0].t).toLocaleDateString("fr-FR");
+  const fin = new Date(points[points.length - 1].t).toLocaleDateString("fr-FR");
+  const contrat = settings.tarifMode === "tempo" ? "contrat EDF Tempo" : "contrat heures pleines / creuses";
+  document.getElementById("synHeroSub").textContent =
+    "Comparer la rentabilité financière et la performance technique de 3 scénarios d'autoconsommation solaire à partir de " +
+    rSans.nbJours + " jour(s) de données réelles.";
+  document.getElementById("synCtxTitle").textContent =
+    "Contexte et bilan de la période simulée (" + rSans.nbJours + " jour(s))";
+  document.getElementById("synCtxText").textContent =
+    "Historique réel du " + debut + " au " + fin + " pour une installation solaire de " +
+    settings.puissanceKwc.toLocaleString("fr-FR") + " kWc (" + contrat + ", aucune revente de surplus).";
+
+  // --- Tuiles : suivent le scénario mis en avant ---
+  const nomReco = reco.key === "sans" ? "PV seul" : reco.sousNom;
+  document.getElementById("synTileProd").textContent = fmtKwh(prod);
+  document.getElementById("synTileSurplus").textContent = fmtKwh(reco.surplusKwh);
+  document.getElementById("synTileReseau").textContent = fmtKwh(reco.reseauKwh);
+  document.getElementById("synTileSurplusNote").textContent =
+    reco.key === "sans" ? "Injecté sur le réseau sans valorisation" : "PV seul : " + fmtKwh(sc.sans.surplusKwh);
+  document.getElementById("synTileReseauNote").textContent =
+    reco.key === "sans" ? "Soutiré au réseau sur la période" : "PV seul : " + fmtKwh(sc.sans.reseauKwh);
+  document.getElementById("synTilesScenario").textContent =
+    "Surplus et énergie réseau : valeurs du scénario mis en avant (" + nomReco + ").";
+
+  // --- Tableau comparatif ---
+  const ordre = [sc.sans, sc.batterie, sc.ballon];
+  const eur = (v) => v.toLocaleString("fr-FR", { maximumFractionDigits: 0 }) + " €";
+  const eur2 = (v) => v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+  const plus = (s, txt) => (s.key === "sans" ? txt : "+ " + txt);
+
+  const descriptions = {
+    sans: "ROI de " + fmtAnnees2(sc.sans.roi) + " avec " + eur2(sc.sans.eco) + " d'économie annuelle directe.",
+    batterie: "Stockage " + settings.capaciteKwh.toLocaleString("fr-FR") + " kWh générant " + eur2(sc.batterie.eco) +
+      "/an d'économies d'électricité" + (settings.tarifMode === "tempo" ? " Tempo." : "."),
+    ballon: "Valorisation en substituant du gaz, rapportant " + eur2(sc.ballon.eco) + "/an d'économies.",
+  };
+
+  const rows = [
+    { label: "Investis-sement initial", val: (s) => plus(s, eur(s.invest)) },
+    { label: "Autocon-sommation PV", val: (s) => fmtPctPrecis(s.autoPct) },
+    { label: "Économie annuelle", val: (s) => plus(s, eur2(s.eco)) },
+    { label: "Temps de retour (ROI)", val: (s) => fmtAnnees2(s.roi) },
+    { label: "Réseau consommé (période)", val: (s) => fmtKwh(s.reseauKwh) },
+  ];
+
+  let html = '<div class="syn-cell syn-corner">Indicateur</div>';
+  for (const s of ordre) {
+    const isReco = s.key === reco.key;
+    html += '<div class="syn-cell syn-head col-' + s.key + (isReco ? " is-reco" : "") + '">' +
+      (isReco ? '<span class="syn-badge syn-badge--reco">Recommandé</span>' : "") +
+      (s.key === choix ? '<span class="syn-badge syn-badge--pick">Ton scénario</span>' : "") +
+      '<div class="syn-head-name">' + s.nom + '</div>' +
+      '<div class="syn-head-sub">' + s.sousNom + '</div>' +
+      '<div class="syn-head-desc">' + descriptions[s.key] + '</div></div>';
+  }
+  rows.forEach((row, i) => {
+    const last = i === rows.length - 1;
+    html += '<div class="syn-cell syn-label">' + row.label.replace("-", "&shy;") + '</div>';
+    for (const s of ordre) {
+      html += '<div class="syn-cell syn-value col-' + s.key + (s.key === reco.key ? " is-reco" : "") +
+        (last ? " is-last" : "") + '">' + row.val(s) + '</div>';
+    }
+  });
+  document.getElementById("synTable").innerHTML = html;
+
+  // --- Phrase de conclusion ---
+  document.getElementById("synReco").textContent = reco.key === "sans"
+    ? "Sur tes données, ni la batterie ni le ballon ne se rembourse en moins de " + SYN_ROI_MAX_ANNEES +
+      " ans : les panneaux seuls restent l'option la plus pertinente pour l'instant."
+    : "Sur tes données, " + (reco.key === "batterie" ? "la batterie" : "le ballon ECS") +
+      " est le stockage le plus rentable : retour en " + fmtAnnees2(reco.roi) + " pour " + eur(reco.invest) +
+      " investis, soit " + eur2(reco.eco) + " économisés par an.";
+}
+
+/* ============================================================
    7. ÉVÉNEMENTS
    ============================================================ */
 
@@ -1894,6 +2031,8 @@ document.getElementById("clearDataBtn").addEventListener("click", () => {
   document.getElementById("results").style.display = "none";
   document.getElementById("resultsEmpty").style.display = "block";
   document.getElementById("scenarioNoData").style.display = "block";
+  document.getElementById("synthContent").style.display = "none";
+  document.getElementById("synthEmpty").style.display = "block";
   document.getElementById("periodLabel").textContent = "Aucune donnée";
   fileStatusEl.textContent = "Aucune donnée importée pour le moment.";
   fileStatusEl.className = "file-status";
@@ -2039,4 +2178,3 @@ if ("serviceWorker" in navigator) {
     });
   });
 }
-

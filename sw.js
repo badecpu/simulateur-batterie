@@ -1,4 +1,4 @@
-const CACHE_NAME = "battsim-cache-v32";
+const CACHE_NAME = "battsim-cache-v33";
 
 const APP_SHELL = [
   "./",
@@ -82,4 +82,3 @@ self.addEventListener("fetch", (event) => {
     })
   );
 });
-
