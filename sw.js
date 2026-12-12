@@ -1,10 +1,11 @@
-const CACHE_NAME = "battsim-cache-v33";
+const CACHE_NAME = "battsim-cache-v34";
 
 const APP_SHELL = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
+  "./base.js",
   "./meteo.js",
   "./enedis-conso.json",
   "./manifest.json",
@@ -13,14 +14,13 @@ const APP_SHELL = [
 ];
 
 // Fichiers propres à l'app : toujours tenter le réseau en premier, pour que
-// les mises à jour soient visibles immédiatement (plus besoin de rouvrir
-// l'app deux fois). Le cache ne sert que de secours hors-ligne.
-const NETWORK_FIRST_PATTERNS = [/index\.html$/, /app\.js$/, /meteo\.js$/, /style\.css$/, /manifest\.json$/, /enedis-conso\.json$/, /\/$/];
+// les mises à jour soient visibles immédiatement. Le cache ne sert que de secours hors-ligne.
+const NETWORK_FIRST_PATTERNS = [/index\.html$/, /app\.js$/, /base\.js$/, /meteo\.js$/, /style\.css$/, /manifest\.json$/, /enedis-conso\.json$/, /\/$/];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => {
-      // Si un CDN est momentanément injoignable, on n'empêche pas l'installation.
+      // Si une ressource est momentanément injoignable, on n'empêche pas l'installation.
     })
   );
   self.skipWaiting();
@@ -39,19 +39,44 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  const url = new URL(event.request.url);
 
-  if (event.request.url.includes("archive-api.open-meteo.com")) {
-    // Le cache applicatif (IndexedDB) gère déjà cette source ; pas de double cache ici.
+  // API GitHub : jamais interceptée
+  if (url.hostname === "api.github.com") return;
+
+  // Base de données préchargée : toujours la version du réseau, jamais mise en cache ici
+  // (l'app garde sa propre copie dans localStorage)
+  if (/simulateur-batterie-resultats/.test(url.pathname)) {
+    event.respondWith(fetch(event.request, { cache: "no-store" }));
+    return;
+  }
+
+  // Le cache applicatif (IndexedDB) gère déjà la météo ; pas de double cache ici.
+  if (url.hostname.includes("archive-api.open-meteo.com")) {
     event.respondWith(fetch(event.request));
+    return;
+  }
+
+  // Couleurs Tempo : réseau d'abord (sinon on restait bloqué sur d'anciennes réponses),
+  // copie en cache uniquement comme secours hors-ligne
+  if (url.hostname.includes("api-couleur-tempo.fr")) {
+    event.respondWith(
+      fetch(event.request, { cache: "no-store" })
+        .then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return response;
+        })
+        .catch(() => caches.match(event.request))
+    );
     return;
   }
 
   const isAppFile = NETWORK_FIRST_PATTERNS.some((re) => re.test(event.request.url));
 
   if (isAppFile) {
-    // Réseau d'abord, en forçant l'ignorance du cache HTTP natif du navigateur
-    // (cache: "no-store") — un simple fetch() peut sinon renvoyer une réponse
-    // mise en cache localement même en dehors du Service Worker.
     event.respondWith(
       fetch(event.request, { cache: "no-store" })
         .then((response) => {

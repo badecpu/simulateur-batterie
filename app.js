@@ -208,8 +208,8 @@ function tempoPricesFor(code, cfg) {
 }
 
 /**
- * Prix du kWh (€) à un instant donné : formule Tempo (couleur du jour Tempo + heures
- * pleines/creuses) ou formule heures pleines / creuses classique. Un jour sans couleur
+ * Prix du kWh (€) à un instant donné : formule Tempo (couleur du jour Tempo +
+ * heures pleines/creuses) ou formule heures pleines / creuses classique. Un jour sans couleur
  * connue est compté en bleu (signalé dans l'interface).
  */
 function unitPrice(tMs, hour, cfg) {
@@ -2065,7 +2065,7 @@ const exportStatusEl = document.getElementById("exportStatus");
 async function exportSoftware() {
   exportStatusEl.textContent = "Préparation de l'export…";
   exportStatusEl.className = "file-status";
-  const files = ["index.html", "app.js", "meteo.js", "style.css", "sw.js", "manifest.json"];
+  const files = ["index.html", "app.js", "base.js", "meteo.js", "style.css", "sw.js", "manifest.json"];
   let combined =
     "Export du code source — Simulateur Batterie Solaire\n" +
     "Généré le " + new Date().toLocaleString("fr-FR") + "\n" +
