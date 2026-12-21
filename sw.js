@@ -1,4 +1,4 @@
-const CACHE_NAME = "battsim-cache-v34";
+const CACHE_NAME = "battsim-cache-v35";
 
 const APP_SHELL = [
   "./",
@@ -7,6 +7,7 @@ const APP_SHELL = [
   "./app.js",
   "./base.js",
   "./meteo.js",
+  "./scenario-pv.js",
   "./enedis-conso.json",
   "./manifest.json",
   "./icons/icon-192.png",
@@ -15,7 +16,7 @@ const APP_SHELL = [
 
 // Fichiers propres à l'app : toujours tenter le réseau en premier, pour que
 // les mises à jour soient visibles immédiatement. Le cache ne sert que de secours hors-ligne.
-const NETWORK_FIRST_PATTERNS = [/index\.html$/, /app\.js$/, /base\.js$/, /meteo\.js$/, /style\.css$/, /manifest\.json$/, /enedis-conso\.json$/, /\/$/];
+const NETWORK_FIRST_PATTERNS = [/index\.html$/, /app\.js$/, /base\.js$/, /meteo\.js$/, /scenario-pv\.js$/, /style\.css$/, /manifest\.json$/, /enedis-conso\.json$/, /\/$/];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

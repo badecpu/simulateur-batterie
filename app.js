@@ -1070,12 +1070,14 @@ function shiftDay(direction) {
 }
 
 function renderAllWeeklyViews() {
+  if (typeof renderPvWeekly === "function") renderPvWeekly();
   renderOverviewWeeklyView();
   renderBattWeeklyView();
   renderBallonWeeklyView();
 }
 
 function renderAllDailyViews() {
+  if (typeof renderPvDaily === "function") renderPvDaily();
   renderDailyView();
   renderBallonDailyView();
 }
@@ -1438,6 +1440,7 @@ function fmtPctPrecis(v) {
 
 /** Rend les 2 graphiques (même fenêtre) et met à jour libellés, flèches et résumés chiffrés. */
 function renderRentaViews() {
+  if (typeof renderPvRenta === "function") renderPvRenta();
   const ids = ["rentaPct", "rentaEur"];
   if (rentaDays.length === 0 || rentaEndKey === null) {
     ids.forEach((p) => {
@@ -1683,6 +1686,7 @@ function renderResults(result) {
   renderSynthesePage();
   renderSyntheseVisuelle();
   updateTempoStatus();
+  if (typeof renderPvScenario === "function") renderPvScenario();
 }
 
 /* ============================================================
@@ -2065,7 +2069,7 @@ const exportStatusEl = document.getElementById("exportStatus");
 async function exportSoftware() {
   exportStatusEl.textContent = "Préparation de l'export…";
   exportStatusEl.className = "file-status";
-  const files = ["index.html", "app.js", "base.js", "meteo.js", "style.css", "sw.js", "manifest.json"];
+  const files = ["index.html", "app.js", "base.js", "meteo.js", "scenario-pv.js", "style.css", "sw.js", "manifest.json"];
   let combined =
     "Export du code source — Simulateur Batterie Solaire\n" +
     "Généré le " + new Date().toLocaleString("fr-FR") + "\n" +
