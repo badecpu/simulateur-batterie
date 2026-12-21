@@ -29,15 +29,41 @@ function pvxPoa(tMs, az, tilt) {
   return (0.55 * ghi / Math.max(up, 0.1)) * cosi + 0.45 * ghi * (1 + c) / 2 + 0.2 * ghi * (1 - c) / 2;
 }
 
-/** Production ajoutée = production mesurée × rapport de puissance × rapport d'exposition. */
+/**
+ * Production ajoutée heure par heure, avec le décalage horaire propre à son exposition.
+ * La météo du jour (k = mesuré / théorique actuel) est appliquée au profil solaire du nouveau plan :
+ * l'ajout peut donc produire quand les panneaux actuels produisent peu ou pas.
+ */
+function pvxExtra(points) {
+  const sun = points.map((p) => {
+    const mid = p.t + (p.durH || 1) * 1800000;
+    return { key: dayKeyOf(new Date(p.t)), ref: pvxPoa(mid, pvx.azRef, pvx.tiltRef), neu: pvxPoa(mid, pvx.az, pvx.tilt) };
+  });
+  const days = new Map();
+  points.forEach((p, i) => {
+    const d = days.get(sun[i].key) || { prod: 0, ref: 0 };
+    d.prod += p.prod;
+    d.ref += sun[i].ref * (p.durH || 1);
+    days.set(sun[i].key, d);
+  });
+  const puissance = pvx.kwc / Math.max(0.1, settings.puissanceKwc);
+  return points.map((p, i) => {
+    const { key, ref, neu } = sun[i];
+    if (neu <= 0) return 0;
+    const d = days.get(key);
+    const jour = d.ref > 0 ? (d.prod / d.ref) * neu * (p.durH || 1) : 0; // météo moyenne du jour
+    // Quand les deux plans voient le soleil pareil, on garde la mesure de l'heure (nuages réels).
+    const w = Math.min(1, ref / neu) ** 2;
+    const heure = ref > 0 ? p.prod * (neu / ref) : 0;
+    return puissance * (w * heure + (1 - w) * jour);
+  });
+}
+
 function pvxSimulate() {
   const points = Array.from(masterData.values()).sort((a, b) => a.t - b.t);
-  const puissance = pvx.kwc / Math.max(0.1, settings.puissanceKwc);
-  return points.map((p) => {
-    const mid = p.t + (p.durH || 1) * 1800000;
-    const ref = pvxPoa(mid, pvx.azRef, pvx.tiltRef);
-    const ratio = ref > 0 ? Math.min(3, pvxPoa(mid, pvx.az, pvx.tilt) / ref) : 1;
-    const extra = p.prod * puissance * ratio;
+  const extras = pvxExtra(points);
+  return points.map((p, i) => {
+    const extra = extras[i];
     const autoPlus = Math.min(p.conso, extra);
     const auto = Math.max(0, p.prod - p.retour);
     return { t: new Date(p.t), prod: p.prod, extra, auto, autoPlus, surplus: p.retour + extra - autoPlus,
@@ -120,7 +146,7 @@ function renderPvDaily() {
   });
   const step = Math.max(1, Math.ceil(pts.length / 8));
   pts.forEach((p, j) => { if (j % step === 0) svg += `<text x="${x(j)}" y="${H - 8}" fill="#93a1b0" font-size="10" text-anchor="middle">${p.t.getHours()}h</text>`; });
-  [["#7c93c9", (p) => p.conso], ["#f0a94e", (p) => p.prod], ["#5bb8e8", (p) => p.prod + p.extra], ["#e2665a", (p) => p.surplus]].forEach(([c, f]) => {
+  [["#7c93c9", (p) => p.conso], ["#f0a94e", (p) => p.prod], ["#5bb8e8", (p) => p.prod + p.extra], ["#c97bda", (p) => p.extra], ["#e2665a", (p) => p.surplus]].forEach(([c, f]) => {
     svg += `<polyline fill="none" stroke="${c}" stroke-width="2" points="${pts.map((p, j) => x(j).toFixed(1) + "," + y(f(p)).toFixed(1)).join(" ")}"/>`;
   });
   document.getElementById("pvxDaily").innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${svg}</svg>`;
@@ -175,7 +201,7 @@ function buildPvPage() {
     <p class="note" id="pvxNote"></p>
     <p class="note">Estimation : production mesurée, mise à l'échelle par la puissance et l'exposition. Sans revente du surplus, ombrage ni écrêtage de l'onduleur. Optimiste : économie +10 % ; pessimiste : −20 % (marges choisies, non mesurées).</p>
     ${chart("Bilan par jour", nav("pvxWeek", "pvxWeekLabel") + legend([["#f0a94e", "Production actuelle"], ["#5bb8e8", "Production ajoutée"], ["#7c93c9", "Autoconso. actuelle"], ["#4fc9a0", "Autoconso. en plus"], ["#e2665a", "Surplus"]]) + '<div id="pvxWeekly" class="svg-chart"></div>')}
-    ${chart("Vue journalière (kWh)", nav("pvxDay", "pvxDayLabel") + legend([["#7c93c9", "Consommation"], ["#f0a94e", "Production actuelle"], ["#5bb8e8", "Production avec ajout"], ["#e2665a", "Surplus"]]) + '<div id="pvxDaily" class="svg-chart"></div>')}
+    ${chart("Vue journalière (kWh)", nav("pvxDay", "pvxDayLabel") + legend([["#7c93c9", "Consommation"], ["#f0a94e", "Production actuelle"], ["#5bb8e8", "Production avec ajout"], ["#c97bda", "Ajout seul"], ["#e2665a", "Surplus"]]) + '<div id="pvxDaily" class="svg-chart"></div>')}
     ${chart("Part de l'investissement amorti", nav("pvxPctR", "pvxPctRLabel") + legend(lines) + '<div id="pvxPctRChart" class="svg-chart"></div>')}
     ${chart("Argent économisé (cumulé)", nav("pvxEurR", "pvxEurRLabel") + legend(lines) + '<div id="pvxEurRChart" class="svg-chart"></div>')}
   </div>`;
